@@ -1,0 +1,83 @@
+---
+title: "Appendix (Zoomed) to Comparison of the Forward Stepwise, Lasso, Relaxed Lasso, Adaptive Lasso, Elastic Net, and Adaptive Elastic Net Methods"
+author: "Nikita Gupta, Zhuo Diao"
+date: 'December 31, 2025'
+format: pdf
+header-includes:
+  - \usepackage{pdfpages}
+editor: visual
+documentclass: article
+#classoption: [twocolumn]
+
+
+geometry:
+  - top=0.75in
+  - left=0.75in
+  - right=0.75in
+  - bottom=0.75in
+---
+
+This supplementary appendix zooms in on the graphs in the document "Appendix to Comparison of the Forward Stepwise, Lasso, Relaxed Lasso, Adaptive Lasso, Elastic Net, and Adaptive Elastic Net Methods", showing one graph per page and adjusting the y-axis. This is to be used for specific graphs that require zooming – for example, Number of Nonzero coefficients in the high-$5$ and high-$10$ scenarios, where the elastic net methods have significantly higher y-values than the other methods. Note that not all zoomed-in charts will be zoomed to a useful level – for some views, it will be preferable to refer to the "non-zoomed" Appendix.
+
+```{r}
+#| echo: false
+#| results: asis
+#| warning: false
+#| message: false
+
+# ---------------------------------------------------------
+# CONFIGURATION: Enter your subfolder name here
+subfolder_path <- "fig_zoomed/val/" 
+# ---------------------------------------------------------
+
+# 1. Get list of all PDF files
+pdf_files <- list.files(path = subfolder_path, 
+                        pattern = "\\.pdf$", 
+                        full.names = TRUE, 
+                        ignore.case = TRUE)
+
+if (length(pdf_files) == 0) {
+  cat("No PDF files found in the specified folder.")
+} else {
+
+  # 2. Define the exact order of groups we want
+  # Note: The "." are escaped as "\\." for regex matching
+  target_order <- c("sim\\.n100\\.p10\\.",   # Group 1
+                    "sim\\.n500\\.p100\\.",  # Group 2
+                    "sim\\.n50\\.p1000\\.",  # Group 3
+                    "sim\\.n100\\.p1000\\.") # Group 4
+
+  # 3. Create a helper function to assign a rank based on the filename
+  get_rank <- function(filepath) {
+    fname <- basename(filepath)
+    for (i in seq_along(target_order)) {
+      # Look for the group pattern in the filename
+      if (grepl(target_order[i], fname)) {
+        return(i)
+      }
+    }
+    return(99) # If it doesn't match any known group, put it last
+  }
+
+  # 4. Create a data frame for sorting
+  file_data <- data.frame(path = pdf_files, stringsAsFactors = FALSE)
+  
+  # Assign rank based on group
+  file_data$group_rank <- sapply(file_data$path, get_rank)
+  
+  # Also sort alphabetically by filename to keep the "XYZ" metrics tidy within groups
+  file_data$filename <- basename(file_data$path)
+  
+  # Sort: First by Group Rank, then Alphabetically by Filename
+  file_data <- file_data[order(file_data$group_rank, file_data$filename), ]
+
+  # 5. Generate LaTeX output
+  for (file in file_data$path) {
+    # Clean output path for LaTeX compatibility
+    clean_path <- normalizePath(file, winslash = "/")
+    
+    # \includepdf[pages=-] includes all pages
+    cat(paste0("\\includepdf[pages=-, fitpaper=true]{", clean_path, "}\n"))
+  }
+}
+```

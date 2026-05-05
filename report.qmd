@@ -1,0 +1,391 @@
+---
+title: "Comparison of the Forward Stepwise, Lasso, Relaxed Lasso, Adaptive Lasso, Elastic Net, and Adaptive Elastic Net Methods"
+subtitle: "An extension of 'Best Subset, Forward Stepwise or Lasso? Analysis and Recommendations Based on Extensive Comparisons', Hastie et al. (2020)"
+author: "Nikita Gupta, Zhuo Diao"
+date: 'December 31, 2025'
+format: pdf
+editor: visual
+documentclass: article
+classoption: [twocolumn]
+
+
+geometry:
+  - top=0.75in
+  - left=0.75in
+  - right=0.75in
+  - bottom=0.75in
+---
+
+# Abstract
+
+Hastie et al. (2020) examined using lasso, best subset, forward selection, and relaxed lasso for variable selection; their results showed that (1) best subset performed similarly to forward selection, although forward selection was significantly computationally faster, (2) lasso gives better accuracy than best subset in low SNR (Signal-to-Noise ratio) ranges and worse in higher SNR ranges, and (3) relaxed lasso provides overall the top accuracy results. We present an expanded set of methods, adding the adaptive lasso, elastic net, and adaptive elastic net to compare to the lasso, forward selection, and relaxed lasso examined by Hastie et al. We find that like in Hastie et al., the relaxed lasso provides overall the top accuracy results, with the exception of a specific high-dimensional, uncoupled signal regime that forward stepwise performs best in. Otherwise, forward stepwise generally performs the worst of all methods examined in prediction error. Elastic net shows some advantages to the relaxed lasso in low sample, high-dimensional regimes where correlation is high, or at high SNR with dense signal regimes. Although adaptive lasso also attempts to improve upon the lasso by reducing bias, the relaxed lasso is generally the superior strategy for predictive accuracy and support recovery. 
+
+# 1. Introduction
+
+Hastie et al.'s paper "Best Subset, Forward Stepwise or Lasso? Analysis and Recommendations Based on Extensive Comparisons" (2020) compared the best subset, forward selection, lasso, and relaxed lasso selection methods for selection and estimation of the parameters of a linear model across a variety of simulation scenarios. They compared across: (1) signal-to-noise (SNR) regimes, (2) correlation levels, (3) pattern of sparsity (beta type), and (4) high dimensional ($p>n$) and low dimensional ($n>p$) scenarios.
+
+From this analysis, they found that:
+
+-   Neither best subset nor the lasso uniformly dominate the other, with best subset generally performing better in very high SNR ratio regimes, and the lasso better in low SNR regimes.
+
+-   For a large proportion of the settings considered best subset and forward stepwise perform similarly, but in certain cases in the high SNR regime best subset performs better.
+
+-   Forward stepwise and best subsets tend to yield sparser models, especially in the high SNR regime.
+
+-   The relaxed lasso is the overall winner, performing as well as the lasso in low SNR scenarios, and nearly as well as the best subset in high SNR scenarios.
+
+An important alternative to the lasso and relaxed lasso is the adaptive lasso (Zou, 2006). The relaxed lasso reduces the lasso's over-shrinkage bias by first running the lasso to for variable selection, and then fitting a less penalized model on those selected features. The adaptive lasso introduces another method of reducing the lasso's over-shrinkage bias, where instead of shrinking every coefficient equally (as in the lasso), the adaptive lasso gives smaller penalties to variables that appear important and larger penalties to variables that appear unimportant. By adding the adaptive lasso to the study, we can examine two different strategies for fixing the lasso’s limitations: relaxed lasso corrects over-shrinkage after selection by re-fitting on the chosen support, while adaptive lasso corrects shrinkage during selection by adjusting penalties per variable.
+
+The methods in Hastie et al.'s (2020) paper also can struggle in the presence of highly correlated variables. Best subset and forward selection typically choose the variable that provides a better fit in the sample and ignore the other variables, resulting in instability in variable selection from small changes in data. The lasso and relaxed lasso select one representative variable from a group of highly correlated variables. The adaptive lasso is a bit more stable if the "ridge" pilot is used (when $p>=n$), but still does not have the "grouping" effect that elastic net does. The elastic net method (Zou & Hastie, 2005) adds a way to handle highly correlated variables while still allowing for variable selection, by combining the ridge and lasso penalties, and ensuring that highly correlated variables move in/out of the model as a group.
+
+Finally, we aim to combine the "oracle" benefits of the adaptive lasso with the multicollinearity benefits of the elastic net by discussing the adaptive elastic net (Zou & Zhang, 2009). This method incorporates the adaptive lasso's weighted $L1$ penalty into the elastic net framework, allowing it to achieve the oracle property even in high-dimensional and highly correlated settings where the adaptive lasso may fail, and to use the adaptive weights to filter out noise effectively in sparse or less correlated scenarios where the elastic net may not add improvements on the lasso. Zou & Zhang suggest this method specifically for high-dimensional scenarios (which "often induces the collinearity problem") where the oracle property is desirable, although we examine it across all scenarios.
+
+Similar to Hastie et al. (2020), the goal of this study is *not* to determine the best prediction algorithm or variable selector; instead, it is to compare the relative merits of the adaptive lasso, elastic net, and adaptive elastic net to the methods Hastie et al. discussed (forward stepwise, lasso, relaxed lasso). We omit best subset due to Hastie et al.'s findings that best subset and forward stepwise perform similarly in most settings considered, and the high computation cost of the method. Specifically, we will focus on comparing models for prediction, sparsity, and the number of correct covariates captured; as we are omitting best subset, we will not discuss computational efficiency; as seen in Hastie et al. (2020), forward stepwise, and lasso (and related methods like relaxed lasso) are very fast.
+
+In section $2$, we provide a theoretical overview of each method we are introducing, discussing their underlying computation, relative "aggressiveness", and when we would expect to select one method over another. In section $3$, we discuss the simulation setup, including new scenarios added $\left(\rho=0.9, \text{beta type }6 \right)$ and the tuning of method parameters. In section $4$ we review the empirical results, and in section $5$ we discuss them further and interpret them. Finally, in section $6$ we provide an overall summary and conclusion of this paper.
+
+# **2. Theory / Background**
+
+## 2.1 Overview of Methods
+
+The theory behind the forward stepwise, lasso, and relaxed lasso methods were discussed at length in Hastie et al. (2020), so will not be discussed in detail here. In this section, we will discuss the new methods introduced: adaptive lasso, elastic net (naive and corrected), and adaptive elastic net.
+
+In this paper (as with Hastie et al. (2020)):
+
+-   $n$ refers to the number of observations (sample size)
+
+-   $p$ refers to the number of features
+
+-   $\beta$ refers to the coefficients of the model
+
+-   $\lambda$ refers to the regularization parameter (aka penalty factor) that controls the amount of penalty applied to the model's coefficients (with smaller $\lambda$ values resulting in less penalization, and $\lambda=0$ resulting in the OLS)
+
+-   $w$ refers to the weights applied to the coefficients of the model (for the adaptive methods only)
+
+-   $\gamma$ refers to "strength" of the adaptive methods, with larger $\gamma$ making the weights more aggressive, and $\gamma=0$ resulting in the lasso (for the adaptive methods only)
+
+-   $\alpha$ refers to the mixing parameter determining the balance between the lasso $L1$ penalty ($\alpha$) and ridge $L2$ penalty ($1-\alpha$) (for the elastic net methods only)
+
+-   $s$ refers to the sparsity level
+
+-   $\rho$ refers to the predictor correlation level
+
+-   beta type refers to the pattern of sparsity.
+
+### Adaptive Lasso
+
+Although the relaxed lasso adjusts for the lasso's over-shrinkage bias by re-fitting on the chosen support, the adaptive lasso introduces another method to correct for shrinkage. The adaptive lasso was introduced in "The Adaptive Lasso and Its Oracle Properties" (Zou, 2006). In this paper, Zou shows that the "lasso is inconsistent for variable selection" in some scenarios, and introduces the adaptive lasso as an alternative that has "oracle" properties - meaning "it performs as well as if the true underlying model were given in advance" (Zou, 2006). This means they (1) have consistent variable selection, and (2) result in asymptotically unbiased estimators for nonzero coefficients. The adaptive lasso serves as an interesting alternative to the relaxed lasso because although the relaxed lasso aims to correct for the lasso's over-shrinkage bias, it maintains the lasso's issues with variable selection; the adaptive lasso resolves both issues.
+
+The adaptive lasso takes the lasso's $L1$ penalty $\left( \lambda \sum_{j=1}^p \mid\beta_j\mid \right)$ and applies adaptive weights to each coefficient, such that the new penalty is $\left( \lambda \sum_{j=1}^p \hat{w}_j\mid\beta_j\mid \right)$; this ensures that instead of shrinking *all* coefficients equally, like with the lasso, we are able to weight variables' penalties by their importance. We obtain the weight vector by first calculating an initial estimator $\hat{\beta}^{init}$, and then for a given positive $\gamma$ determining $\hat{w}_j = 1/\left(\mid\hat{\beta}^{init}_{j}\mid^\gamma \right)$. Once the weight vector $\hat{w}_j$ is obtained, the lasso with the weighted penalty vector is fit, resulting in the adaptive lasso.
+
+Note that if $\gamma=0$ then the adaptive lasso penalty reduces to the unweighted $L1$ penalty (aka the lasso penalty). A higher $\gamma$ (ex $2$) behaves more like Best Subset selection and is beneficial in high-SNR or sparse scenarios (beta types $1$ or $2$), whereas a lower $\gamma$ (ex $0.5$) applies softer penalties that are crucial for preserving the small, decaying signals found in "dense" or "weak sparsity" scenarios (ex beta type $5$ or $6$). By tuning $\gamma$, the Adaptive Lasso can adapt its shrinkage profile to the underlying data structure, mirroring how the Relaxed Lasso tunes its mixing parameter. To achieve the oracle properties we need $\gamma>0$ to obtain the weight vector $\hat{w}_j$, as this ensures that as "sample size grows, the weights for zero-coefficient predictors get inflated (to infinity), whereas the weights for nonzero-coefficient predictors converge to a finite constant" (Zou, 2006). For further details on adaptive lasso, the full proof of its oracle properties (and the lasso's lack thereof), and the required conditions to achieve oracle properties, refer to Zou's paper.
+
+### Elastic Net
+
+Although the adaptive lasso introduces the oracle property, it does not solve for issues of multicollinearity. The elastic net is a natural extension of the lasso, and is introduced in "Regularization and Variable Selection Via the Elastic Net" (Zou & Hastie, 2005). As discussed in the paper, three known limitations of the lasso are: (1) "when p\>n, the lasso selects at most n variables", (2) if there is a group of variables among which the pairwise correlations are very high, then the lasso tends to select only one variable from the group and does not care which one is selected, (3) when n\>p, if there are high correlations between predictors, the ridge regression predicts better than the lasso.
+
+The elastic net is introduced as a solution to those problems; similar to the lasso, the elastic net simultaneously does automatic variable selection and continuous shrinkage, and additionally it can select groups of correlated variables (solving (2)). This means that when p\>n, the elastic net can still select a group of correlated variables (solving (1)).
+
+We will provide an overview of the naive elastic net which tends to overshrink coefficients, and the elastic net which corrects this overshrinkage, as discussed in Zou & Hastie's paper; further details on these methods are available in their paper.
+
+#### Naive Elastic Net
+
+The naive elastic net combines the lasso and ridge penalties. The lasso applies a $L1$ penalty, penalizing the sum of the absolute value of coefficients $\left( \lambda \sum_{j=1}^p \mid\beta_j\mid \right)$; this results in coefficients shrinking exactly to zero, leading to sparser models and thus performing automatic variable selection. Conversely, the ridge applies a $L2$ penalty, penalizing the sum of the squared values of coefficients $\left(\lambda \sum_{j=1}^p \beta_j^2 \right)$; this results in coefficients shrinking towards zero but not exactly to zero, keeping all variables in the model and not performing variable selection. Although the lasso results in a model that is sparser and thus more easily interpretable than the ridge’s, it is also worse at handling multicollinearity as it will pick one variable to keep from the highly-correlated group of variables. Conversely, the ridge’s reduction of coefficients to close to zero distributes the effects of correlated variables across the features, preventing extreme coefficients and thus reducing variance and coefficient instability.
+
+The naive elastic net penalty
+
+$\left(\lambda \left(\alpha\sum_{j=1}^p \mid\beta_j\mid + (1-\alpha)\sum_{j=1}^p \beta_j^2 \right) \right)$ combines the two, applying an $\alpha$ weight to the $L1$ (lasso) penalty and a $1-\alpha$ weight to the $L2$ (ridge) penalty. This means that although there is some feature selection (with the lasso), it can keep more than one highly correlated variable, resulting in a more stable model than the methods Hastie et al. (2020) examined.
+
+#### Elastic Net (Corrected)
+
+As discussed in Zou & Hastie, 2005: empirical evidence suggests that although the naive elastic net solves limitations (1) and (2) of the lasso, limitation (3) still applies, and the naive elastic net does not perform well unless it is close to the ridge or lasso. The naive elastic net incurs "double shrinkage", as coefficients are shrunk first from the ridge penalty and then from the lasso. Although this reduces variances slightly, it introduces extra bias compared to the ridge or lasso.
+
+The elastic net aims to correct the additional double shrinkage bias from the naive elastic net, at the cost of the variance reduction of the naive elastic net. It does this by rescaling the coefficients of the naive elastic net $\left(\hat{\beta}^{naive}\right)$, such that the coefficients of the elastic net $\left(\hat{\beta}^{enet}\right)$ are $\hat{\beta}^{enet}=\left(1+\lambda\left(1-\alpha\right)\right)\hat{\beta}^{naive}$ (note that if predictors are not standardized, it should be $\hat{\beta}^{enet}=\left(1+\frac{\lambda\left(1-\alpha\right)}{n}\right)\hat{\beta}^{naive}$; in our implementation, we standardize via glmnet's standardize=True functionality). This ensures that coefficients reduced to zero by the lasso remain at zero, while non-zero coefficients are rescaled to more accurate magnitudes, removing some of the bias introduced by double shrinkage.
+
+### Adaptive Elastic Net
+
+Discussing the adaptive lasso and elastic net methods naturally leads us to consider a combination of the two: the adaptive elastic net, as discussed in "On the Adaptive Elastic-Net with a Diverging Number of Parameters" (Zou & Zhang, 2009). Although the adaptive lasso achieves the "oracle" property, it does not handle multicollinearity well and thus "it inherits the instability of the lasso for high-dimensional data... \[since\] as long as the dimension is high, the maximum sample correlation can be large" (Zou & Zhang, 2009). Although the elastic net handles multicollinearity better than the lasso, it also does not have the "oracle" property. The adaptive elastic net combines the benefits of the adaptive lasso's oracle properties (when properly tuned and under the correct regularity conditions - see Zou, 2006) with the elastic net's grouping and multicollinearity benefits.
+
+The adaptive elastic net combines the adaptive lasso and elastic net methods. This is done in four steps: (1) run the (corrected) elastic net to obtain $\hat{\beta}^{enet}$ , (2) use $\hat{\beta}^{enet}$ (instead of $\hat{\beta}^{init}$, as in adaptive lasso) to obtain the adaptive weight vector $\hat{w}_j=1/(\mid\hat{\beta}^{enet}_j\mid^{\gamma})$, (3) obtain the naive adaptive elastic net penalty $\left(\lambda \left(\alpha\sum_{j=1}^p \hat{w}_j\mid\beta_j\mid + (1-\alpha)\sum_{j=1}^p \beta_j^2 \right) \right)$, (4) rescale the naive adaptive elastic net coefficients $\left( \hat{\beta}^{ada-naive}\right)$ to remove double shrinkage bias by $\hat{\beta}^{ada-enet}=\left(1+\lambda\left(1-\alpha\right)\right)\hat{\beta}^{ada-naive}$. Similar to the elastic net (where setting $\alpha=1$ results in the lasso), if we set $\alpha=1$ then we obtain the adaptive lasso method.
+
+The adaptive elastic net combines the adaptive lasso and the elastic net to keep the benefits of each. Adaptive weights are now created based on $\hat{\beta}^{enet}$; since the elastic net's $L2$ (ridge) penalty is what distributes the effects of correlated variables across the features and provides its multicollinearity benefits, this reduces the impact of multicollinearity in the initial variable selection from the adaptive weight creation. The adaptive weights $\hat{w}_j$ then allow for improved variable selection and result in the "oracle" property as discussed in the adaptive lasso section.
+
+## 2.2 Aggressiveness of Methods
+
+As discussed in Hastie et al. (2020), forward stepwise is a much more aggressive method than lasso. We would expect the naive elastic net to be less aggressive in coefficient estimation than the lasso, due to its double shrinkage introducing additional bias. Given the elastic net's rescaling factor undoes some of the double shrinkage impact, we would expect it to be less biased than the naive elastic net. We would also expect the adaptive lasso to be more aggressive than the lasso as its weighted penalties reduce the lasso's shrinkage bias, but still less aggressive than the forward stepwise.
+
+As in Hastie et al. (2020), we use Figure 1 to contrast the aggressiveness of different methods across different scenarios, generally showing the above. Interestingly, we see that although the elastic net is indeed more aggressive than the naive elastic net and lasso in the low correlation scenario, it has similar degrees of freedom to them in the high correlation scenario. This is due to how the elastic net handles highly correlated variables; the $L2$ penalty encourages the "grouping" of correlated predictors, sharing shrinkage and preventing instability and inflation of degrees of freedom. The adaptive elastic net exhibits significant variability in Figure 1 due to its weight vector, which is sensitive to noise. The adaptive lasso mitigates this instability by eliminating weak predictors, but the adaptive elastic net tends to keep correlated predictors with small coefficients due to its $L2$ penalty; additionally, the bias introduced into the elastic net by double shrinkage is "corrected" with a re-scaling factor that reduces bias but can amplify variance if the weights are noisy.
+
+```{=latex}
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig/fig-1.pdf}
+  \label{fig:df}
+\end{figure*}
+```
+
+## 2.3 Theoretical Comparisons
+
+If the priority is predictability, we saw in Hastie et al. (2020) that the relaxed lasso almost always performs better than the lasso and forward stepwise. In general, we would expect the elastic net to perform better than the lasso (and well overall) in situations with highly correlated predictors, as it allows for multiple variables to be kept in the model. We would expect the naive elastic net to almost always perform worse than the elastic net due to its double shrinkage bias, except in situations where minimizing variance is more important than minimizing bias (ex in situations of weak sparsity, like beta type $6$). We would expect the adaptive lasso to perform better than the lasso overall, as its weighted penalties allow it to reduce "shrinkage bias", a similar benefit as the relaxed lasso. We would also expect it to perform better than the elastic net when variables are not highly correlated, and there is not weak sparsity (when minimizing variance is more important). However, the adaptive lasso may still perform poorly with highly correlated variables because it also only keeps one variable, and thus also perform poorly in high dimensions where $p>>n$. The adaptive elastic net combines the benefits of the adaptive lasso and the elastic net. We would expect it to perform better than the elastic net in low correlation situations or where the situations where the underlying truth is sparse (ex. beta type $1$); while the elastic net would retain groups of correlated noise variables (due to the ​$L2$ penalty), the adaptive elastic net’s weighted penalties allow it to filter out this noise and approach the "Oracle" truth. We would expect it to perform better than the adaptive lasso in scenarios of high multicollinearity, as the adaptive lasso (like the lasso) would select one representative variable from the correlated group, resulting in model instability.
+
+If the priority is sparsity, we would expect the elastic net methods to perform poorly especially in scenarios with high dimensionality or where the underlying truth is dense (ex beta type $6$). The elastic net methods $L2$ methods mean that it is less aggressive with variable selection, resulting in bloated models. As shown in Hastie et al. (2020), the lasso would also not perform well because it would be forced to select more bloated models because "sparser solutions along its path entail too much shrinkage", while the relaxed lasso would perform well because "its ability to unshrink... \[would allow it\] to deliver solutions that are just as sparse as those from.. forward stepwise, except at the low SNR range". We would expect adaptive lasso to similarly produce less bloated models than the lasso, as its weight vector allows it to avoid too much shrinkage and produce sparser solutions.
+
+If the priority is to capture the most correct covariates (F-score), then we would expect the elastic net methods (including adaptive elastic net) to perform the best in high dimension scenarios where the underlying truth is dense (ex beta type $6$). The additional $L2$ penalty in the elastic net methods handles multicollinearity by encouraging "grouping" correlated predictors, so "true" (albeit low) signals are not arbitrarily zeroed out; additionally, it overcomes the saturation limit of the lasso (when $\alpha<1$), allowing the model to select more than $n$ variables when $p>n$, as discussed in Zou & Hastie (2005). Forward stepwise would likely perform poorly in highly correlated or dense scenario as it is an aggressive method that maximizes sparsity, but it would perform very well in scenarios with high SNR and a sparse underlying truth. The adaptive lasso would likely perform similarly to forward selection, as it is a fairly aggressive method as well, and we would expect the adaptive elastic net to also be aggressive and perform better the elastic net in those scenarios. Overall, the ideal method to pursue will likely vary depending on the ultimate priority of the model and dimensionality, sparsity, correlation, and the signal-to-noise.
+
+# **3. Simulation Setup**
+
+## **3.1 Simulation Settings**
+
+​​We aligned with Hastie et al. (2020) on their evaluation metrics and overall simulation setup. For further details about the metrics used to compare methods and overall simulation setup, refer to section 3.1 of their paper. As an overview, they examined methods by (1) SNR regime, (2) dimensionality scenarios, (3) $\rho$, (4) beta type.
+
+-   SNR: ten values ranging from $0.05$ to $6$ on a log scale
+
+-   Dimensionality scenario:
+
+    -   low: $\left( n=100, p=50, s=5 \right)$
+
+    -   medium: $\left( n=500, p=100, s=5 \right)$
+
+    -   high-5: $\left( n=50, p=1000, s=5 \right)$
+
+    -   high-10: $\left( n=100, p=1000, s=10 \right)$
+
+-   $\rho = \left(0.0, 0.35, 0.7\right)$
+
+-   beta types:
+
+    -   $1$: $\beta_0$ has $s$ components equal to $1$, occurring at (roughly) equally-spaced indices between $1$ and $p$, and the rest equal to $0$
+
+    -   $2$: $\beta_0$ has its first $s$ components equal to $1$, and the rest equal to $0$
+
+    -   $3$: $\beta_0$ has its first $s$ components taking nonzero values equally-spaced between $10$ and $0.5$, and the rest equal to $0$
+
+    -   $5$: $\beta_0$ has its first $s$ components equal to $1$, and the rest decaying exponentially to $0$, specifically $β_{0i} = 0.5^{(i−s)}$ for $i=s+1,...,p$
+
+In addition to what they used, we added two new aspects to compare on.
+
+First, we added $\rho = 0.9$ to the existing $\rho=(0,0.35,0.7)$ studied, since Zou & Hastie (2005) suggest that elastic net(s) outperforms the lasso for highly correlated variables. This addition was motivated by the theoretical expectation that elastic net methods perform better in the presence of high multicollinearity, a condition where the lasso is typically unstable. The relaxed lasso can inherit this instability, as it relies on the lasso path for variable selection. 
+
+Second, we added beta type $6$ to the existing beta types $(1,2,3,5)$ studied, where $β_0$ has its first $s$ components equal to $1$, and the rest decay exponentially to $0$; specifically, $β_{0i} = 0.9^{(i−s)}$ for $i = s + 1,...,p$. The only difference from beta type $5$ is that we choose the base to be $0.9$ rather than $0.5$. We added it because while Hastie et al. (2020) introduced beta type $5 \text{ } \left( 0.5^{(i-s)} \right)$ to "investigate the effects of weak sparsity", that specific decay is so rapid that the tail signals become negligible almost immediately $(0.5, 0.25, 0.125, 0.0625, …)$, dropping below $0.05$ by the fifth term. Our added beta type $6$ allows us to evaluate a more persistent weak-sparsity regime – it is a "dense" regime where the tail coefficients remain significant for much longer $(0.9, 0.81, 0.729, 0.656, 0.590, …)$. In this scenario, more aggressive methods like the adaptive lasso or forward stepwise may be disadvantaged. Their emphasis on sparsity can lead to the removal of the weaker tail coefficients, which are still weakly informative, which may adversely impact predictive performance; more conservative methods like the naive elastic net (which applies double shrinkage to all coefficients) may perform better.
+
+## **3.2 Implementation and Tuning**
+
+In our simulation, we conduct the same tuning that Hastie et al. (2020) did in their paper for forward stepwise, lasso, and relaxed lasso. For our new methods, we still tune $\lambda$ across $50$ values (as was done in Hastie et al. (2020)) but conduct some additional tuning as necessary.
+
+### Adaptive Lasso
+
+For adaptive lasso, tuning is important when calculating the weight vector. For tuning $\hat{\beta}^{init}$, Zou (2006) suggests "using OLS unless collinearity is a concern, in which case we can try ridge". In practice, we implement it such that we use OLS if $n>p$ and ridge if $n\leq p$ to get $\hat{\beta}^{init}$. Additionally, if $\hat{\beta}^{init}=0$ then the weight is infinite; to avoid computational issues, we add a small $\epsilon=1e-6$ where $\hat{\beta}^{init}=0$ in our implementation. We tune $\lambda$ across $50$ values as was done in Hastie et al. (2020), and $\gamma$ across $\left(0.5, 1, 2 \right)$ as was done in Zou's simulation (Zou, 2006, p. 1423, Table 1). This results in tuning to determine the optimal pair across a grid of $\text{50 } \lambda \text{ x } \text{ 3 }\gamma$ values.
+
+### Elastic Net (Naive & Corrected)
+
+For elastic net, tuning becomes important as the new $\alpha$ parameter is introduced. We tune $\alpha$ across $\left(0, 0.25, 0.5, 0.75, 1 \right)$, to cover a range from the ridge $\left( 0 \right)$ to the true elastic net (mixing ridge and lasso penalties) to the lasso $\left( 1 \right)$ . This results in tuning to determine the optimal pair across a grid of $\text{50 } \lambda \text{ x } \text{ 5 }\alpha$ values.
+
+### Adaptive Elastic Net
+
+Adaptive elastic net combines the tuning required done in adaptive lasso and elastic net. We first obtain $\hat{\beta}^{enet}$ by tuning on a range of $\lambda$ and $\alpha$ (as discussed in the Elastic Net section). We then take the initial $\hat{\beta}$ estimate $\left( \hat{\beta}^{enet} \right)$ and use that to tune the adaptive elastic net across a grid of the $\text{3 }\gamma \text{ x 50 } \lambda \text{ x 5 }\alpha$ values (tuning the weight vector $\hat{w}$ with $\gamma$ and the mixing parameter $\alpha$, in addition to the penalty factor $\lambda$), to obtain the final adaptive elastic net model and coefficients $\left(\hat{\beta}^{ada-enet}\right)$.
+
+# **4. Results**
+
+```{=latex}
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig/report/sim_n100_p10_beta2_rho35_combined.pdf}
+  \label{fig2.1}
+\end{figure*}
+```
+
+Here, we present a selection of the results, concentrating on details of the scenarios when the correlation level of predictors is $\rho = 0.35$, and the population coefficients follow the beta type $2$ pattern (Figure $2.1, 2.2, 2.3$) as in Hastie et al. (2020). We also display our two specifically designed cases: $\rho = 0.9$ while the population coefficients also follow the beta type $2$ (Figure $4.1, 4.2, 4.3$); $\rho = 0.35$ and the population coefficients follow the beta type $6$ ($6.1, 6.2, 6.3$). The whole set of results for the entire simulation design is shown in the Appendix.
+
+Figures $2.1, 4.1, 6.1$ plot the Relative Test Error (RTE), Proportion of Variance Explained (PVE), Number of Nonzero Coefficients and F-score of classification of nonzeros as functions of the SNR level, for the low setting. Figures $2.2, 4.2, 6.2$ show the same for the medium setting and and Figures $2.3, 4.3, 6.3$ show the same for high-$5$ setting. The results for high-$5$ and a different parameter setting, $\rho = 0.35$ and beta type $1$, are displayed in Figure $3$. This configuration was selected since the low-correlation setting for these parameters is the only one in which forward stepwise appears to have an advantage. Figure $5$ shows the results for high-$10$ with $\rho = 0.9$ and beta type $2$, chosen because it represents the only scenario where adaptive lasso seems to show an advantage. In all figures, each panel reports the average of a given metric over $10$ repetitions, and vertical bars denote one standard error. The dotted curve in the RTE plots indicates the null model's performance (when coefficients are all zero); in the PVE plots, it indicates the true model's performance (perfect score); and in the number of nonzeros plots, it indicates the true support size $s$. Note when comparing across different figures that the y-axis is adjusted to provide sufficient detail for the comparison of methods within that figure. Additionally, when comparing across simulations, we are comparing the methods performance relative to other methods for a given metric within the simulation, and not comparing the metric itself across simulations.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig/report/sim_n500_p100_beta2_rho35_combined.pdf}
+  \label{fig2.2}
+\end{figure*}
+
+## 4.1 Representative scenario
+
+Taking $\rho = 0.35$, beta type $2$ in the low and medium settings, Figures $2.1$ and $2.2$ yield somewhat similar results. Forward Stepwise has the highest relative test error and lowest PVE for low SNR levels; as the SNR increases, we see that all seven methods in the PVE plot converge to nearly perfect score for PVE. The differences between the methods are magnified by the RTE plot (upper left panel). In the low setting (Figure $2.1$), for low SNR ($<0.25$) levels, the naive elastic net yields the lowest relative test error, followed by relaxed lasso; as SNR increases, the naive elastic net is gradually outperformed by the other methods. The relatively strong performance of naive elastic net at low SNR ($<0.25$) is consistent with the effect of its “double shrinkage”, which prioritizes variance reduction, the primary contributor to error in low SNR regimes. However, this mechanism becomes less effective at high SNR; as the signal strength grows, the error introduced by the naive elastic net's shrinkage bias begins to outweigh the variance reduction benefits. At this point ($SNR > 0.25$) the relaxed lasso, which substantially reduces shrinkage bias on the active set, achieves lower relative test error than the naive elastic net, suggesting that reducing bias is more important when the signal is strong and distinct. 
+
+The lasso, adaptive lasso, adaptive elastic net and (corrected) elastic net occupy an intermediate position between the relaxed lasso and naive elastic net in high SNR regimes. Unlike the naive elastic net, these methods avoid (or correct for) double shrinkage, avoiding the significant bias seen by the naive elastic net at high SNR. However, unlike the relaxed lasso, they retain a regularization penalty on the selected coefficients; consequently, they plateau at a higher error rate than the relaxed lasso. 
+
+By contrast, in the medium setting (Figure $2.2$), relaxed lasso maintains the lowest relative test error throughout the SNR range, while naive elastic net is only slightly better than the other methods when SNR is very small. This shift in performance relative to the low setting is driven by the increased sample size, which provides sufficient stability for the relaxed lasso’s "unshrinking" step even when the signal is weak. As noted in Hastie et al. (2020), relaxed lasso “is able to do so by properly tuning the amount of shrinkage (via its parameter $\gamma$) on the validation set.”
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig/report/sim_n50_p1000_beta2_rho35_combined.pdf}
+  \label{fig2.3}
+\end{figure*}
+
+Lastly, for both low and medium settings, the number of nonzero estimated coefficients from the seven methods (bottom left panel) is also revealing. The naive elastic net and lasso tend to deliver denser solutions in both low and medium settings. Hastie et al. (2020) noted that for the lasso: “essentially, to optimize prediction error on the validation set, it is forced to do so, as the sparser solutions along its path entail too much shrinkage.” For the naive elastic net, this is driven by two factors: one is the compounded effect of double shrinkage, and the other is the grouping effect. The $L_2$ penalty in elastic net (both naive and corrected versions) encourages the retention of correlated variable groups. The relaxed lasso avoids suffering from this problem, again because it can “unshrink” (move $\gamma$ away from $1$); it produces solutions with sparsity comparable to forward stepwise and has the highest F-score of classification of nonzeros among the methods when $SNR > 0.25$. In the medium setting, while slightly outperformed by the relaxed lasso, the adaptive elastic net consistently delivers superior predictive accuracy and sparsity compared to the other methods. This performance advantage is not pronounced in the low setting ($n=100$); this is likely driven by the stability of the initial estimates used to calibrate the adaptive weights affected by different sample sizes. Compared to the elastic nets and standard lasso, the adaptive elastic net uses its weights to apply differential penalization, achieving greater sparsity without the associated predictive loss seen in the standard lasso and elastic nets. Compared to adaptive lasso, the adaptive elastic net exhibits a stability advantage. While both methods theoretically possess the “oracle” property (asymptotically), the adaptive elastic net realizes this potential more effectively in finite samples. As seen in the “Number of nonzeros” plot, the adaptive lasso displays higher variance in variable selection, often including “false positives” due to its sensitivity to the moderate correlation ($\rho=0.35$). In contrast, the adaptive elastic net utilizes its additional $L_2$ penalty to stabilize the selection path, allowing it to more accurately identify the true support ($s=5$) with greater precision and consistency than the adaptive lasso. 
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig/report/sim_n50_p1000_beta1_rho35_combined.pdf}
+  \label{fig3}
+\end{figure*}
+
+In the high-$5$ setting of Figure $2.3$ ($\rho = 0.35, \text{ beta type }2$), we observed that the PVEs are close to zero for low SNR levels indicating that no method can extract a significant signal in this regime. Consequently, there is little evidence to favor the more complex adaptive methods over the standard lasso or forward stepwise based on relative test error or PVE, at low SNR levels. However, as discussed in Hastie et al. (2020), unlike the other methods immediately beginning to select noise variables, forward stepwise is the only method that produces the correct null model in this setting, a desirable property. As the SNR increases, the performance gap between methods becomes pronounced. The lasso and naive elastic net have higher relative test errors and lower PVEs at high SNR levels; as confirmed by the number of nonzero coefficients, these methods are "forced" to deliver much denser solutions to optimize prediction error on the validation set. In contrast, the adaptive lasso resists this forced density, maintaining a sparse support (near the true $s=5$) while achieving significantly higher F-scores and lower relative test errors than the lasso and naive elastic net. The relaxed lasso again performs the best of all methods examined, yielding the lowest relative test error, highest F-score, and a sparse support (near the true $s=5$), at the high SNR levels. As noted in Hastie et al. (2020), the lasso and aggressive selectors (like forward stepwise) typically achieve similar accuracy at high SNR through opposite strategies: high-bias/low-variance versus low-bias/high-variance estimates. Our results show that the adaptive methods particularly relaxed lasso achieve a balance between bias and variance..
+
+## 4.2 Forward-stepwise advantage scenario
+
+There is one setting (Figure $3$) where forward stepwise is the winner: high-$5$, beta type $1$, $\rho=0.35$. When the SNR is above \~$3.5$, it shows clear gains over other methods. Since forward stepwise was a close second to best subset in Hastie et al.(2020), it is unsurprising that it emerges as the top performer here under similar conditions. As noted in Hastie et al. (2020): “Recall that the beta type $1$ setting has its non-zero coefficients on an equally-spaced grid from $1$ to $\rho$. We postulate that the lasso (and relaxed lasso) have trouble in this case because the irrepresentability condition for the lasso does not hold (at least when the feature correlation is greater than zero).” We note that the naive, corrected and adaptive elastic nets predicts significantly worse than forward stepwise in this regime, primarily due to shrinkage-induced over-selection. As shown in the number of nonzeros plot, the elastic nets select models with too many coefficients. In this high-noise, high-dimensional setting ($p=1000$), the elastic nets’ grouping effect becomes a liability. By averaging correlated predictors, the $L_2$ penalty pulls in clusters of correlated noise variables alongside the signal. These false positives lead to higher test error compared to the sparser solution found by forward stepwise. Similar to what is noted in Hastie et al.(2020), empirically, this advantage for forward stepwise does not carry over to the high-$10$ setting; additional details are provided in the Appendix.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig/report/sim_n100_p10_beta2_rho90_combined.pdf}
+  \label{fig4.1}
+\end{figure*}
+
+Having discussed the performance of methods in the settings examined in Hastie et al. (2020), we expanded our simulation suite to include two additional scenarios designed to target specific theoretical properties. First, we extended the correlation structure to include a high-correlation regime ($\rho = 0.9$), supplementing the original set of $\rho = (0, 0.35, 0.7)$. Second, we introduced a new signal structure, beta type $6$, to evaluate performance in a truly "dense" regime. The detailed motivation and expectation have been discussed in the simulation setup; here we display the empirical results.
+
+## 4.3 High correlation scenario
+
+Figures $4.1, 4.2, 4.3$ show the results for $\rho = 0.9$ and beta type $2$ for low, medium and high-$5$ settings respectively. Again the results for low and medium settings are quite similar. Compared with $\rho = 0.35$ as displayed in Figure $2.1$ and Figure $2.2$, naive elastic net and (corrected) elastic net in the results where $\rho = 0.9$ show notable improvements in relative test error and F-score of classification of nonzeros. In the low setting, the (corrected) elastic net slightly outperforms the relaxed lasso (although it generally is within one standard deviation of it); additionally, it more stably captures the correct number of nonzeros than the relaxed lasso. The naive elastic net matches the performance of relaxed lasso both for relative test error and F classification of nonzeros closely: it is better than relaxed lasso at low SNR and outperformed by relaxed lasso at high SNR; however naive elastic net has very large number of non zeros as noted in the analysis of Figure $2.1$. In the medium setting, the (corrected) elastic net and relaxed lasso show similar performance across the SNR range. Their F-scores of classification of nonzeros are similar, with neither method consistently performing better; they alternate in yielding marginally lower relative test errors, suggesting they have achieved a similar effective balance of bias and variance in this regime.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig/report/sim_n500_p100_beta2_rho90_combined.pdf}
+  \label{fig4.2}
+\end{figure*}
+
+For the high-$5$ setting, Figure $4.3$ displays the (corrected) elastic net outperforms all the other methods in both predictive accuracy and support recovery. However, unlike in low or medium settings, naive elastic net performs worse than the lasso, and significantly worse than (corrected) elastic net. This discrepancy highlights the impact of the double shrinkage bias. While both methods benefit from the $L2$ penalty's ability to group correlated variables, the naive elastic net shrinks the coefficients twice without correction. In this high-correlation setting ($\rho=0.9$), where the signal is strong and blocked, this excessive shrinkage weakens the true coefficients, creating significant bias. This limitation of the naive elastic net is particularly pronounced in the high-dimensional regime. In low or medium settings, the variance reduction provided by the grouping effect often outweighs the cost of “double shrinkage” bias, allowing the naive elastic net to outperform the unstable lasso.
+
+However, in the high-$5$ setting, the cost of correcting this bias through tuning is prohibitive due to the limited sample size. We also observed in Figure $5$ that the (corrected) elastic net’s advantage is not very well maintained in high-$10$: it performs as well as relaxed lasso and adaptive lasso in low SNR but is outperformed by relaxed lasso and adaptive lasso in high SNR. This result initially appears counterintuitive, as the elastic net is theoretically designed to handle the high correlation ($\rho=0.9$) present in this setting. However, the shift in performance is driven by the trade-off between grouping stability and estimation bias, mediated by the increased sample size ($n=100$). In high-$5$ $(n=50, p=1000)$, the sample size is too small relative to the dimension, making variance a primary source of error. The (corrected) elastic net performs better here because its heavy regularization and grouping effect reduce variance, stabilizing the model even though it introduces bias. The adaptive lasso performs poorly in this regime because the preliminary estimates required to calculate its weights are too unstable at $n=50$.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig/report/sim_n50_p1000_beta2_rho90_combined.pdf}
+  \label{fig4.3}
+\end{figure*}
+
+However, in the high-$10$ setting ($n=100$), the doubling of sample size provides sufficient stability for the adaptive lasso’s preliminary estimates. With $n=100$, the preliminary estimates (derived via ridge regression in high dimensions) become sufficiently precise to generally identify the highly correlated signal group, as opposed to noise. Once this stability is achieved, the primary source of error shifts from variance to bias. Here, the (corrected) elastic net is at a disadvantage because it permanently shrinks coefficients ($L_1+L_2$ bias). In contrast, the adaptive lasso applies weighted penalization, penalizing noise more heavily while reducing estimation bias on significant coefficients. Furthermore, the adaptive lasso outperforms the relaxed lasso in this specific high-correlation setting in relative test error and F-score (although it is still generally within one standard error of the relaxed lasso). The relaxed lasso relies on the lasso’s path, which at $\rho=0.9$ is prone to arbitrarily selecting one variable from a correlated group. Because the relaxed lasso applies unpenalized OLS to this unstable set, it risks amplifying variance. The adaptive lasso, utilizing “correlation-aware” weights from its ridge pilot, retains a weighted penalty on the active set. This stabilizes estimation, preventing the overfitting that occurs with the relaxed lasso's OLS refitting in the presence of severe multicollinearity.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig/report/sim_n100_p1000_beta2_rho90_combined.pdf}
+  \label{fig5}
+\end{figure*}
+
+## 4.4 Weak sparsity scenario
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig/report/sim_n100_p10_beta6_rho35_combined.pdf}
+  \label{fig6.1}
+\end{figure*}
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig/report/sim_n500_p100_beta6_rho35_combined.pdf}
+  \label{fig6.2}
+\end{figure*}
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig/report/sim_n50_p1000_beta6_rho35_combined.pdf}
+  \label{fig6.3}
+\end{figure*}
+
+Figures $6.1, 6.2, 6.3$ show the results for $\rho = 0.35$ and beta type $6$ for low, medium and high-$5$ settings respectively. Low and medium settings again show similar results, with elastic net (both naive and corrected versions) demonstrating superior performance. However, the extent to which they outperform other methods are different. In the low setting, naive elastic net is the “absolute winner” for everything but sparsity, showing much lower relative test error rate across all SNR, and higher proportion of variance explained, and F classification of nonzeros (but much higher number of nonzero coefficients) in low SNR. In the medium setting, the (corrected) elastic net, naive elastic net, and relaxed lasso have similar relative test errors; the naive elastic net has a small advantage in low SNR and the (corrected) elastic net has a small advantage in the high SNR, with the turning point at SNR $0.25$, although all three methods are generally within the standard errors. Of those three methods, the relaxed lasso performs the best in terms of sparsity with the naive elastic net performing the worst, although at the cost of F-score (where the naive elastic net performs the best, due to its high number of nonzero coefficients).
+
+The effects of beta type $6$ (across many $\rho$) and $\rho = 0.9$ (across many beta types) are interestingly similar. In both settings, the elastic net (both naive and “corrected”) outperforms or matches the more complex (due to weighting / refitting) "aggressive" methods (adaptive / relaxed lasso). Both scenarios represent challenging regimes for methods that rely on identifying a clean, sparse set of variables. In the $\rho=0.9$ regime, collinearity causes the true variables to form natural groups; aggressive methods arbitrarily choose one variable of the group, resulting in instability. In the beta type $6$ regime, the signal decays slowly $\left(0.9^{i-s}\right)$, meaning "noise" variables actually contain real, albeit weak, information; zeroing them out (sparse / aggressive approach) discards predictive power. In this regime, the Bias-Variance tradeoff shifts: the primary goal is no longer to reduce bias, but to suppress variance. Attempting to estimate these many weak coefficients accurately introduces high variance; in this regime, variance suppression through heavy regularization is beneficial. The naive elastic net predicts well here because although its “double shrinkage” introduces significant bias, it also reduces and stabilizes variance, ultimately yielding lower error than methods that attempt to “correct” or unshrink the coefficients.
+
+Figure $4.1$ and $4.2$ demonstrate that when variables are highly correlated, grouping (avoid variable selection instability) is important. Figure $6.1$ and $6.2$ demonstrate that when the signal is dense and decaying, conservatism (keeping weak variables) is important. This contrast highlights that "aggressive" sparse recovery is only optimal when the world is truly sparse and variables are distinct. In Figure $6.3$, where $\rho = 0.35$, beta type = $6$ for high-$5$ setting, the advantage of the "conservative" methods (both naive and “corrected” elastic net) that we saw in the low-dimensional setting (Figure $6.1$) has largely disappeared. This occurs because in the high-dimensional regime ($p=1000, n=50$), the variance cost of estimating the many weak "tail" coefficients becomes prohibitive, effectively canceling out the predictive value they provide. Unlike in the low-dimensional setting, the elastic net (both naive and “corrected”) cannot reliably distinguish these faint decaying effects from the volume of noise variables, resulting in performance comparable to that of aggressive selection methods.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig/report/nzs_zoomed_combined.pdf}
+  \label{fig7}
+\end{figure*}
+
+# 5. Discussion
+
+Our simulation study illustrates the complexity of variable selection in different dimensional settings and reveals that no single method uniformly dominates across all scenarios. Below, we discuss the comparative empirical performance of the methods, focusing on the mechanisms driving their success or failure in prediction accuracy and support recovery in specific regimes.
+
+## 5.1. Adaptive Lasso vs. Standard Lasso
+
+Our results suggest that the relative performance of the adaptive lasso and the standard lasso varies depending on the dimensionality and signal structure.
+
+In low-to-medium settings with moderate predictor correlation or high-dimensional regimes, the adaptive lasso generally outperforms the standard lasso in both prediction accuracy and support recovery. In these settings, the standard lasso, constrained by a single penalty parameter $\lambda$, faces a trade-off: it requires a small $\lambda$ to reduce bias for large coefficients, but a large $\lambda$ to suppress noise. This leads to the “forced density”: lasso over-selecting noise variables to minimize prediction error (lasso has a comparatively large number of nonzeros and poor F-score of classification of nonzeros). The adaptive lasso mitigates this through data-driven weights, penalizing small coefficients more heavily than large ones. This allows it to approximate the "Oracle" property, distinguishing signal from noise more effectively. However, while it reduces the estimation bias compared to the standard lasso, it does not eliminate it entirely, as the weighted penalty still imposes shrinkage on the non-zero coefficients.
+
+However, a closer examination reveals that this advantage is not uniform, but varies with SNR. In low SNR regimes (Figures $2.1, 2.2$, left side of x-axis), the adaptive lasso underperforms the standard lasso in both prediction accuracy and support recovery accuracy. This occurs because the adaptive lasso relies on a preliminary estimator (typically OLS in low dimensions or Ridge in high dimensions) to calculate its adaptive weights. When the signal is buried in noise, these preliminary estimates are unstable. Consequently, the calculated weights are inaccurate, leading the adaptive lasso to penalize the wrong variables or introduce excessive variance. In these high-noise environments, the simpler standard lasso, which applies uniform shrinkage, is more robust.
+
+As the SNR increases, we observe a crossover where the adaptive lasso begins to outperform the standard lasso. With a clearer signal, the preliminary estimates become reliable, allowing the adaptive weights to correctly penalize zero coefficients (noise) more heavily than non-zero ones (signal). This is where the method's "Oracle property" effectively manifests, reducing the "forced density" bias seen in the standard lasso and recovering the true support with greater accuracy.
+
+In high-correlation ($\rho=0.9$) and dense-signal (beta type $6$) regimes (figures $4.1, 6.1, 4.2, 6.2$), the lasso also outperforms the adaptive lasso in prediction accuracy in low-to-medium dimensional settings. In these regimes, the differential penalization applied by the adaptive lasso becomes a liability. In high-correlation environments, the preliminary estimates required to calculate adaptive weights become unstable due to multicollinearity. This instability propagates to the final model, causing the adaptive lasso to perform worse than the standard lasso, whose uniform penalty provides the necessary regularization stability. In dense-signal environments, when the signal is weak and decaying (beta type $6$), the adaptive lasso tends to over-shrink or even zero out the decaying tails, interpreting them as noise. The standard lasso’s constant shrinkage retains these weak signals, accumulating their predictive power to achieve lower test error.
+
+For support recovery, the two methods exhibit a contrast in solution density. The standard lasso often selects a larger number of non-zero coefficients, significantly exceeding the true support size. While this "forced density" introduces numerous false positives, it ensures high recall by retaining the correlated or weak signal variables. By contrast, the adaptive lasso achieves more sparsity but suffers from some loss of recall in these regimes. The instability of its weights frequently leads to the erroneous exclusion of true predictors (false negatives). Therefore, despite the standard lasso’s inclusion of noise variables, it often achieves a higher F-score; indicating that in these settings, the penalty of missing the true signal (as seen with the adaptive lasso) outweighs the precision penalty incurred by the standard lasso’s over-selection.
+
+## 5.2. Adaptive Lasso vs. Relaxed Lasso
+
+While the adaptive lasso also attempts to improve upon the lasso by reducing bias, our results suggest that the relaxed lasso is generally the superior strategy for predictive accuracy and support recovery, compared to adaptive lasso. The distinction lies in how they handle bias. The adaptive lasso reduces bias through weighting, but it remains a penalized estimator. In contrast, the relaxed lasso explicitly decouples selection from estimation. By refitting the selected active set using ordinary least squares (setting $\lambda=0$), the relaxed lasso can provide more unbiased estimates for the selected variables. This theoretical difference explains why the relaxed lasso achieves lower Relative Test Error in most of our simulations. 
+
+However, we also observe a reversal in the high-dimensional, high-correlation regime (Figure $5$). In this setting, the adaptive lasso outperforms the relaxed lasso in prediction and F-score (although they are in one standard error). This suggests that when the initial variable selection is unstable due to severe multicollinearity, the adaptive lasso's weighted penalty is preferable to the relaxed lasso's unpenalized refitting, which risks amplifying variance if noise variables are inadvertently selected. 
+
+Overall, the relaxed lasso generally outperforms adaptive lasso for prediction and support recovery, with the caveat that adaptive lasso may be superior in high-dimensional settings with strong predictor correlations.
+
+## 5.3. Naive Elastic Net vs. Corrected Elastic Net
+
+Our results illustrate a trade-off between the double shrinkage bias of the naive elastic net and the bias-corrected scaling of the (corrected) elastic net. While the (corrected) elastic net is generally the superior and more robust method in terms of prediction accuracy and support recovery, our results in Figures $2.1, 6.1, \text{ and } 6.2$ reveal that the naive elastic net exhibits a comparative advantage in high-noise regimes.
+
+The naive elastic net applies shrinkage twice (once from the ridge penalty, once from the lasso penalty) without rescaling. Theoretically, this introduces additional “double shrinkage” bias. The (corrected) elastic net multiplies the coefficients by a factor of $\left(1+\lambda\left(1-\alpha\right)\right)$ to undo this ridge bias. In most settings, this correction is essential. The naive elastic net’s additional bias significantly depresses strong signals, causing it to perform worse than the corrected version.
+
+However, we observed a reversal in the low to medium dimensional, dense-signal setting (beta type $6$) and regions of low SNR. In these regimes, the naive elastic net outperforms the (corrected) elastic net for prediction accuracy and F-score of classification of nonzeros. This occurs because when the signal is dense and decaying, the primary source of error is variance, not bias. In this environment, the cost of accurately estimating many weak coefficients is prohibitive. The naive elastic net’s “double shrinkage” suppresses variance more effectively than other methods discussed (at the cost of bias). The (corrected) elastic net, by unshrinking the coefficients to fix bias, reintroduces variance that causes the model to perform worse when the signal is buried in noise.
+
+This variance-suppression advantage is not universal. We observe that in the medium setting and high-dimensional sparse setting, the naive elastic net fails to outperform all other methods even at low SNR, neither for prediction accuracy nor for support recovery. This is because with larger sample size (e.g. $n=500$), the natural variance of the estimators decreases. Variance reduction is no longer the primary goal, and the additional bias introduced by naive elastic net results in higher overall error. In the high-dimensional sparse regime ($p=1000$), the signal is concentrated in a few variables rather than spread out. The naive elastic net’s double shrinkage depresses these few true signals to the point where they are hard to distinguish from the noise, preventing effective support recovery.
+
+Overall, (corrected) elastic net outperforms naive elastic net for high-dimensional or strong-signal problems where minimizing bias is critical. Conversely, naive elastic net finds its utility specifically in small-sample, variance-dominated regimes, where the variance reduction provided by double shrinkage outweighs the cost of estimation bias.
+
+## 5.4. Naive & Corrected Elastic Net vs. Relaxed Lasso
+
+In the majority of the scenarios, the relaxed lasso generally outperforms or occasionally is in-line with the naive and (corrected) elastic nets in prediction accuracy and support recovery. Elastic nets’ poorer performance in prediction accuracy lies in the fact that they are fundamentally estimators with high-bias: even the (corrected) elastic net, which scales coefficients by $\left(1+\lambda\left(1-\alpha\right)\right)$, retains the $L_1$ shrinkage bias to maintain sparsity. As signal strength increases, this retained bias prevents them from matching the accuracy of the relatively more unbiased relaxed lasso.
+
+However, the elastic nets are at an advantage in regimes where correlations are high or signals are dense, Although the elastic nets' advantages over relaxed lasso are often subtle (generally within one standard error, so not very significant), there are two cases where elastic nets show some clear outperformance. In Figure $4.3$ (high-$5$, $\rho=0.9$, beta type $2$), the (corrected) elastic net outperforms the relaxed lasso in both prediction accuracy and F-score, though it has significantly lower sparsity (higher number of nonzero coefficients) when SNR is small. In Figure $6.1$ (low setting, $\rho=0.35$, beta type $6$), the naive elastic net outperforms the relaxed lasso in both prediction accuracy and F-score, but again selects too many nonzeros for all SNR levels. As previously discussed, we would not expect the elastic models to have an advantage in sparsity.
+
+Thus, relaxed lasso is generally the best method for prediction in low-dimensional ($n>p$), sparse settings where minimizing estimation bias is important. However, when facing severe multicollinearity or dense, decaying signals, and prioritizing support recovery (F-score) especially when sparsity is not required, the elastic nets warrant consideration as an alternative. 
+
+## 5.5. Adaptive Elastic Net
+
+The adaptive elastic net was introduced to combine the distinct advantages of the adaptive lasso (reduced estimation bias) and the elastic net (grouping stability). Our simulation results confirm that this method successfully bridges the gap between these two approaches, particularly in scenarios involving moderate correlation and sparse truth, as illustrated in the results section for Figure $2.2$.
+
+However, despite these improvements, the adaptive elastic net does not surpass the relaxed lasso, which consistently maintains better performance in prediction accuracy and support recovery across these settings.
+
+## 5.6. Forward Stepwise
+
+Our results demonstrate that forward stepwise constantly performs as well as relaxed lasso in terms of providing sparse solutions (a smaller number of nonzero coefficients than other methods). This is because both methods decouple variable selection from coefficient shrinkage, removing the pressure to include noise variables to compensate for bias.
+
+However, forward stepwise is generally not preferred across most simulation settings in terms of prediction accuracy (with one notable exception), which shows the weakness of greedy algorithms versus their specific advantage in high-dimensional, uncoupled signal regimes. In most scenarios, forward stepwise has high test error. This is characteristic of greedy search algorithms. Forward stepwise selection is a high-variance method: it makes hard, discrete decisions to include or exclude variables at each step. If it incorrectly selects a noise variable early in the path, it cannot "un-select" or shrink it later. Unlike the other methods, which can smoothly suppress noise via continuous shrinkage, forward stepwise is prone to overfitting and instability, particularly when the SNR is low or predictors are correlated.
+
+However, forward stepwise shows an advantage in the high-$5$, beta type $1$ setting (Figure $3$). In this specific scenario (beta type $1$), the signal consists of $s$ components all equal to 1, placed at equally spaced indices across the predictors. To suppress the noise in this setting ($p=1000$), the lasso must apply a heavy penalty. This weakens the true signals, introducing severe estimation bias. Ideally, the relaxed lasso would fix this bias by refitting. However, it struggles here because it relies on the standard lasso path to identify the active set. In this specific regime, the correlation structure causes the lasso to select noise variables mixed with signal variables. Since the underlying lasso path fails to isolate the correct support, the relaxed lasso never has the opportunity to refit to the correct model. forward stepwise succeeds because its greedy search strategy is independent of the lasso path. The "equal strength, wide spacing" beta structure is ideal for a greedy algorithm. The strongest signal is so distinct that forward stepwise picks it correctly, then moves to the next strongest, and so on. Also because forward stepwise uses unpenalized OLS estimates, it avoids the bias that plagues the lasso methods. In this regime, forward stepwise outperforms naive, corrected, and adaptive elastic nets, mainly because the latter three methods suffer from shrinkage-induced over-selection. This was discussed as well in Hastie et al. (2020), with best subset showing the more significant advantage over lasso, although forward stepwise had an advantage as well.
+
+# 6. Conclusion
+
+Hastie et al. (2020) examined the performance of best subset, forward stepwise, lasso, and relaxed lasso across a variety of scenarios. In this paper, we have expanded the simulations in their work, comparing the adaptive lasso, elastic net, and adaptive elastic net to forward stepwise, lasso and relaxed lasso over additional parameters. We have found:
+
+-   The relaxed lasso continues to predict on par with or better than other methods in most regimes. By decoupling variable selection from estimation, it reduces the shrinkage bias inherent in the lasso, adaptive lasso and elastic nets, while avoiding the high variance of greedy search methods like forward stepwise.
+
+-   Forward stepwise generally performs worse in prediction error, with one exception. In most scenarios it suffers from high variance and instability characteristic of greedy algorithms, but in the specific high-dimensional, uncoupled signal regime (High-$5$, beta type $1$), it outperforms the other methods. 
+
+-   The elastic net family offers advantages to the relaxed lasso in regimes where minimizing variance is important. While generally outperformed by the relaxed lasso in $n>p$ settings, the (corrected) elastic net performs well in high-dimensional regimes where the sample size is insufficient for refitting $(n=50, p=1000)$. The naive elastic net performs well in high-noise, dense-signal environments (beta type $6$), where its double shrinkage effectively suppresses variance to minimize error, albeit at the cost of model sparsity.
+
+-   The relaxed lasso and forward stepwise often yield the sparsest models, avoiding the "forced density" observed in the standard lasso and the density of the elastic nets. Although denser solutions can improve recall (finding true signals) by retaining more coefficients, the relaxed lasso and forward stepwise are often able to achieve superior F-scores by balancing recall with precision, especially in sparse scenarios.
+
+While we excluded best subset selection from this study due to computational constraints, future work can aim to integrate it into our simulation pipeline using the efficient Mixed Integer Optimization (MIO) algorithms described by Bertsimas et al. (2016) and Hastie et al. (2020). 
+
+# 7. References
+
+Hastie, T., Tibshirani, R., & Tibshirani, R. (2020). Best Subset, Forward Stepwise or Lasso? Analysis and Recommendations Based on Extensive Comparisons. *Statistical Science*, *35*(4). https://doi.org/10.1214/19-sts733
+
+Hou, D., Zhou, W., Zhang, Q., Zhang, K., & Fang, J. (2023). A comparative study of different variable selection methods based on numerical simulation and empirical analysis. *PeerJ Computer Science*, *9*, e1522–e1522. https://doi.org/10.7717/peerj-cs.1522
+
+Marjolein Fokkema. (2017). *More adaptive or relaxed: Fitting sparser rule ensembles with relaxed and/or adaptive lasso*. R-Project.org. https://cran.r-project.org/web/packages/pre/vignettes/relaxed.html
+
+Zou, H. (2006). The Adaptive Lasso and Its Oracle Properties. *Journal of the American Statistical Association*, *101*(476), 1418–1429. https://doi.org/ $10.1198/016214506000000735$
+
+Zou, H., & Hastie, T. (2005). Regularization and variable selection via the elastic net. *Journal of the Royal Statistical Society: Series B (Statistical Methodology)*, *67*(2), 301–320. https://doi.org/10.1111/j.1467-9868.2005.00503.x
+
+Zou, H., & Zhang, H. H. (2009). On the adaptive elastic-net with a diverging number of parameters. *The Annals of Statistics*, *37*(4). https://doi.org/10.1214/08-aos625
+
+# 8. Appendix
+
+Please see the "Appendix" document for the full set of graphs across all regimes ($\rho$, beta type, dimensional scenario (low, medium, high-$5$, high-$10$)) for all metrics discussed (Relative Risk, Relative Test Error, Proportion of Variance Explained, Number of Nonzeros, F-score).
